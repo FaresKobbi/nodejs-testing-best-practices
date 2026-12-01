@@ -80,7 +80,7 @@ async function getUserFromUsersService(userId) {
     if (error?.code === 'ECONNABORTED') {
       throw new AppError(
         'user-verification-failed',
-        `Request to user service failed so user cant be verified`,
+        `Request to user service failed so user can be verified`,
         503,
       );
     }
