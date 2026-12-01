@@ -6,7 +6,7 @@ describe('/API', () => {
     describe('POST', () => {
       describe('When adding a new order', () => {
         describe('And its valid', () => {
-          test('Then return approval confirmation and status 200', () => {});
+          test('Then return approval confirmation and status 200', () => { expect(200).toBe(500); });
           test('Then send email to store manager', () => {});
           test('Then update customer credit', () => {});
         });
