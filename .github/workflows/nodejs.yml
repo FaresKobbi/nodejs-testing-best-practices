@@ -19,8 +19,9 @@ jobs:
   changes:
     runs-on: ubuntu-latest
     outputs:
-      test: ${{ steps.filter.outputs.test }}
       nestjs: ${{ steps.filter.outputs.nestjs }}
+      recipes: ${{ steps.filter.outputs.recipes }}
+      app: ${{ steps.filter.outputs.app }}
     steps:
       - uses: actions/checkout@v4
       - uses: dorny/paths-filter@v3
@@ -32,18 +33,22 @@ jobs:
               - 'package-lock.json'
               - '.nvmrc'
               - '.github/workflows/**'
-            test:
-              - *shared
-              - 'jest.config.js'
-              - 'example-application/**'
-              - 'recipes/**'
             nestjs:
               - *shared
               - 'recipes/nestjs/**'
+            recipes:
+              - *shared
+              - 'jest.config.js'
+              - 'recipes/friendly-structure-for-reporting/**'
+              - 'recipes/doc-driven-contract-test/**'
+            app:
+              - *shared
+              - 'jest.config.js'
+              - 'example-application/**'
 
   build:
     needs: changes
-    if: needs.changes.outputs.test == 'true' || needs.changes.outputs.nestjs == 'true'
+    if: needs.changes.outputs.nestjs == 'true' || needs.changes.outputs.recipes == 'true' || needs.changes.outputs.app == 'true'
     runs-on: ubuntu-latest
 
     steps:
@@ -62,32 +67,13 @@ jobs:
             ${{ runner.os }}-node-
       - run: npm i
 
+  # Fail-fast chain, fastest tests first: build -> test-nestjs -> test-recipes -> test-app.
   # Each job runs on a fresh runner: checkout, Node and node_modules must be set up again.
-  test:
-    needs: [changes, build]
-    if: needs.changes.outputs.test == 'true'
-    runs-on: ubuntu-latest
-
-    steps:
-      - uses: actions/checkout@v4
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version-file: '.nvmrc'
-      - name: Restore node_modules
-        id: cache
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            node_modules
-          key: ${{ runner.os }}-node-${{ hashFiles('**/package-lock.json') }}
-      - if: steps.cache.outputs.cache-hit != 'true'
-        run: npm i
-      - run: npm test
-
+  # `!failure() && !cancelled()` lets a job run when the previous one was skipped by its
+  # path condition, but stops the chain as soon as one job fails.
   test-nestjs:
     needs: [changes, build]
-    if: needs.changes.outputs.nestjs == 'true'
+    if: ${{ !failure() && !cancelled() && needs.changes.outputs.nestjs == 'true' }}
     runs-on: ubuntu-latest
 
     steps:
@@ -106,3 +92,47 @@ jobs:
       - if: steps.cache.outputs.cache-hit != 'true'
         run: npm i
       - run: npm run test:nestjs
+
+  test-recipes:
+    needs: [changes, test-nestjs]
+    if: ${{ !failure() && !cancelled() && needs.changes.outputs.recipes == 'true' }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: '.nvmrc'
+      - name: Restore node_modules
+        id: cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            node_modules
+          key: ${{ runner.os }}-node-${{ hashFiles('**/package-lock.json') }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: npm i
+      - run: npm run test:recipes
+
+  test-app:
+    needs: [changes, test-recipes]
+    if: ${{ !failure() && !cancelled() && needs.changes.outputs.app == 'true' }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: '.nvmrc'
+      - name: Restore node_modules
+        id: cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            node_modules
+          key: ${{ runner.os }}-node-${{ hashFiles('**/package-lock.json') }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: npm i
+      - run: npm run test:app
