@@ -3,12 +3,10 @@
 
 name: Node.js quick CI
 
+# Quick pipeline: every other branch. `branches-ignore` matches names with '/' too.
 on:
   push:
-    branches:
-      - '*'
-  pull_request:
-    branches: [master]
+    branches-ignore: [master]
 
 permissions:
   contents: read
