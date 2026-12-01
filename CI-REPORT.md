@@ -13,6 +13,7 @@ _Last updated: 2026-12-01_
 | 2 | Conditional jobs (path filters) | Runs only the jobs whose folders changed |
 | 3 | Progressive / fail-fast chain | Early failure reported in 68 s, but 158 s when everything passes |
 | 4 | Quick pipeline (lint + fast tests) | First result in 40 s, vs 156 s for the full pipeline |
+| 5 | Branch filters | Feature branches run only the 33–44 s quick pipeline; the 149 s full pipeline runs only for `master` |
 
 **Key lesson:** on this project every GitHub Actions job costs about **25 s of fixed setup** (runner start, checkout, Node setup, cache restore). That is often more than the tests the job runs, so every split into more jobs has to pay for itself.
 
@@ -129,7 +130,44 @@ Everything is in a single job on purpose: with ~25 s of setup per job, splitting
 | Quick (`quick.yml`) | **40 s** | setup + cache ~10 s, lint < 1 s, NestJS test 17 s |
 | Full (`nodejs.yml`) | **156 s** | changes 7 s, build 27 s, nestjs 26 s, recipes 35 s, app 47 s |
 
-The quick pipeline gives a first signal about 4× sooner. For now both workflows have the same triggers, so both run on every push.
+The quick pipeline gives a first signal about 4× sooner. At this step both workflows still had the same triggers, so both ran on every push (fixed in step 5).
+
+## Step 5 — Branch filters
+
+**Change:** each pipeline gets its own branches (`master` is this repo's main branch):
+
+```yaml
+# nodejs.yml — full pipeline
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+
+# quick.yml — quick pipeline
+on:
+  push:
+    branches-ignore: [master]
+```
+
+- `branches` and `branches-ignore` cannot be combined for the same event; use one or the other.
+- `branches-ignore` also matches names containing `/`, unlike the old `branches: ['*']` filter.
+- The quick pipeline has no `pull_request` trigger, so opening a PR does not run it twice.
+
+**Verification** (real runs):
+
+| Event | Expected | Workflows that ran | Time |
+| --- | --- | --- | --- |
+| Push to `fail-fast` | quick only | Node.js quick CI (run 46630028021) | 33 s |
+| Push to `test/branch-filter` (name with `/`) | quick only | Node.js quick CI (run 46630033806) | 44 s |
+| PR #1 `fail-fast` → `master` | full only | Node.js CI (run 46630192034) | 149 s |
+| Push to `master` | full only | not tested (direct pushes to `master` blocked in this session) | — |
+
+**Analysis:**
+- Before this step, every push ran both pipelines: ~40 s + ~156 s ≈ 196 s of runner time. Now a push to a feature branch costs ~35–45 s, about **5× less**.
+- Team estimate: 10 developers × 5 pushes a day × ~150 s saved ≈ **2 h of runner time saved per day**, plus faster feedback for every developer.
+- Trade-off: the slow suites (Postgres-backed `recipes` and `example-application` tests) are only checked when a PR is opened or updated. A bug in them is found later than before, but before merge.
+- Once a PR is open, each push to its branch runs both the quick pipeline (`push`) and the full one (`pull_request` synchronize).
 
 ## Comparison
 
@@ -140,19 +178,20 @@ The quick pipeline gives a first signal about 4× sooner. For now both workflows
 | Conditional jobs | ~10 s (nothing relevant changed) | same as without | Skipping work that can't be affected |
 | Fail-fast chain | 68 s (first job fails) | 162 s | Saving runner minutes when early tests fail often |
 | Quick pipeline | 40 s | 40 s | Quick feedback on every push; full pipeline kept for merges |
+| Branch filters | 33–44 s (feature branch) | 149 s (PR / `master`) | Running the expensive pipeline only where it matters |
 
 None of these is always the right choice: other constraints (cost, runner limits, test dependencies) can rule some out. The point is to know what each one gains and costs.
 
 ## Issues found along the way
 
-- **Branch filter:** `branches: ['*']` does not match branch names containing `/` (a push to `ci/fail-fast` started no run). Use `'**'` to match them.
+- **Branch filter:** `branches: ['*']` does not match branch names containing `/` (a push to `ci/fail-fast` started no run). Use `'**'` to match them. Replaced by `branches-ignore: [master]` in step 5.
 - **Duplicate test run:** `npm test` already included the NestJS test (fixed by the step 3 split).
 - **Seeder bug:** `example-application/data-access/seeders/20191229151823-countries.js` repeats the key `name` in one object, so only "India" is inserted instead of three countries. Not fixed (it could change test data).
 - **Formatting and types:** Prettier and `tsc` report existing issues; they need fixing before they can be added to the quick pipeline.
 
 ## Next steps
 
-- Set different triggers for the quick and full pipelines (e.g. quick on every push, full on pull requests to `master` only).
+- Verify the full pipeline on an actual push to `master` (after merging PR #1).
 - Try Jest sharding to make parallel jobs actually balanced.
 - Measure the conditional-job scenarios on dedicated runs.
 
@@ -160,9 +199,9 @@ None of these is always the right choice: other constraints (cost, runner limits
 
 | File | Role |
 | --- | --- |
-| `.github/workflows/nodejs.yml` | Full pipeline: path filters + fail-fast chain |
-| `.github/workflows/quick.yml` | Quick pipeline: lint + fast tests |
+| `.github/workflows/nodejs.yml` | Full pipeline: path filters + fail-fast chain; push/PR to `master` only |
+| `.github/workflows/quick.yml` | Quick pipeline: lint + fast tests; pushes to every other branch |
 | `eslint.config.js` | ESLint 9 flat config |
 | `package.json` | New scripts `test:recipes`, `test:app` |
 
-All work is on the `fail-fast` branch.
+All work is on the `fail-fast` branch, open as [PR #1](https://github.com/FaresKobbi/nodejs-testing-best-practices/pull/1).
