@@ -10,8 +10,40 @@ on:
   pull_request:
     branches: [master]
 
+permissions:
+  contents: read
+  pull-requests: read
+
 jobs:
+  # Detects which folders changed, so each job only runs when it is relevant.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      test: ${{ steps.filter.outputs.test }}
+      nestjs: ${{ steps.filter.outputs.nestjs }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            shared: &shared
+              - 'package.json'
+              - 'package-lock.json'
+              - '.nvmrc'
+              - '.github/workflows/**'
+            test:
+              - *shared
+              - 'jest.config.js'
+              - 'example-application/**'
+              - 'recipes/**'
+            nestjs:
+              - *shared
+              - 'recipes/nestjs/**'
+
   build:
+    needs: changes
+    if: needs.changes.outputs.test == 'true' || needs.changes.outputs.nestjs == 'true'
     runs-on: ubuntu-latest
 
     steps:
@@ -32,7 +64,8 @@ jobs:
 
   # Each job runs on a fresh runner: checkout, Node and node_modules must be set up again.
   test:
-    needs: build
+    needs: [changes, build]
+    if: needs.changes.outputs.test == 'true'
     runs-on: ubuntu-latest
 
     steps:
@@ -53,7 +86,8 @@ jobs:
       - run: npm test
 
   test-nestjs:
-    needs: build
+    needs: [changes, build]
+    if: needs.changes.outputs.nestjs == 'true'
     runs-on: ubuntu-latest
 
     steps:
